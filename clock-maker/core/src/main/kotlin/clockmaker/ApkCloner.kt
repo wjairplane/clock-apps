@@ -42,7 +42,11 @@ object ApkCloner {
         return null
     }
 
-    private fun inspect(f: File): Info = ZipFile(f).use { zf ->
+    private fun inspect(f: File): Info = try { inspectZip(f) } catch (e: CloneException) { throw e } catch (e: Throwable) {
+        throw CloneException("${f.name} (${f.length()} bytes): can't read it as an APK: ${e.javaClass.simpleName}: ${e.message}")
+    }
+
+    private fun inspectZip(f: File): Info = ZipFile(f).use { zf ->
         val mEntry = zf.getEntry("AndroidManifest.xml") ?: throw CloneException("${f.name}: no AndroidManifest.xml")
         val mx = Axml.parse(zf.getInputStream(mEntry).readBytes())
         val els = mx.elements()
@@ -112,6 +116,7 @@ object ApkCloner {
     ) {
         val old = info.pkg
         val unsigned = File(output.parentFile, output.name + ".unsigned")
+        var stage = "reading the manifest"
         try {
             ZipFile(info.file).use { zf ->
                 val mx = Axml.parse(zf.getInputStream(zf.getEntry("AndroidManifest.xml")).readBytes())
@@ -156,6 +161,7 @@ object ApkCloner {
                 for (ze in zf.entries().toList()) {
                     val n = ze.name
                     if (ze.isDirectory) continue
+                    stage = "entry $n"
                     if (n.startsWith("META-INF/") && (n == "META-INF/MANIFEST.MF" || n.endsWith(".SF") || n.endsWith(".RSA") || n.endsWith(".DSA") || n.endsWith(".EC"))) continue
                     val stored = ze.method == java.util.zip.ZipEntry.STORED
                     when {
@@ -166,7 +172,7 @@ object ApkCloner {
                         }
                         n.startsWith("classes") && n.endsWith(".dex") -> {
                             val b = zf.getInputStream(ze).readBytes()
-                            val p = try { DexPatcher.patch(b, names) } catch (ex: Exception) { throw CloneException("Can't process $n (${ex.javaClass.simpleName}: ${ex.message})") }
+                            val p = DexPatcher.patch(b, names)
                             if (p != null) { c.dex++; log("patched $n") }
                             aligned.add(n, p ?: b, stored)
                         }
@@ -184,9 +190,14 @@ object ApkCloner {
                 }
                 aligned.finish()
             }
+            stage = "signing the output"
             log("signing")
             val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
             ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output).build().sign()
+        } catch (e: CloneException) {
+            throw e
+        } catch (e: Throwable) {
+            throw CloneException("${info.file.name}, $stage: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             unsigned.delete()
         }

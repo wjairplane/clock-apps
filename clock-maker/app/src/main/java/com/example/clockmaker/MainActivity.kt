@@ -3,6 +3,8 @@ package com.example.clockmaker
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
@@ -144,13 +146,21 @@ class MainActivity : Activity() {
             } catch (ex: CloneException) {
                 runOnUiThread { dlg.dismiss(); error(ex.message ?: "Failed") }
             } catch (ex: Throwable) {
-                runOnUiThread { dlg.dismiss(); error(ex.javaClass.simpleName + ": " + ex.message) }
+                runOnUiThread { dlg.dismiss(); error(ex.javaClass.simpleName + ": " + ex.message + "\n" + ex.stackTrace.take(6).joinToString("\n") { "  at $it" }) }
             }
         }.start()
     }
 
     private fun error(m: String) {
-        AlertDialog.Builder(this).setTitle("Couldn't clone").setMessage(m).setPositiveButton("OK", null).show()
+        val dp = resources.displayMetrics.density
+        val text = TextView(this).apply {
+            this.text = m; setTextIsSelectable(true); setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+        }
+        AlertDialog.Builder(this).setTitle("Couldn't clone").setView(text)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Copy") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("error", m))
+            }.show()
     }
 
     private fun install(newPkg: String, apks: List<File>) {
