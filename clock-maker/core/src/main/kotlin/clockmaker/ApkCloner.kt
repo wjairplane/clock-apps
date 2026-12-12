@@ -10,7 +10,10 @@ import java.util.zip.ZipFile
 
 class CloneOptions(val newPackage: String, val label: String?, val clockFilters: Boolean = true)
 
-class CloneReport(val oldPackage: String, val renamedNames: Int, val patchedXml: Int, val patchedDex: Int)
+class CloneReport(
+    val oldPackage: String, val renamedNames: Int, val patchedXml: Int, val patchedDex: Int,
+    val outputs: List<File>,
+)
 
 class CloneException(msg: String) : Exception(msg)
 
@@ -22,32 +25,100 @@ object ApkCloner {
     private val CLASS_ATTRS = setOf("name", "targetActivity", "parentActivityName", "backupAgent", "manageSpaceActivity", "appComponentFactory")
     private val COMPONENTS = setOf("application", "activity", "activity-alias", "service", "receiver", "provider")
 
-    fun clone(
-        input: File, output: File, opts: CloneOptions,
+    private class Info(
+        val file: File, val pkg: String, val split: String?, val splitRequired: Boolean,
+        val authorities: List<String>, val perms: List<String>, val hasLauncher: Boolean,
+    )
+
+    private class Counters { var xml = 0; var dex = 0 }
+
+    private fun findLauncher(mx: Axml): Axml.Element? {
+        var current: Axml.Element? = null
+        for (e in mx.elements()) {
+            val n = mx.elementName(e)
+            if (n == "activity" || n == "activity-alias") current = e
+            if (n == "category" && current != null && e.attrs.any { mx.attrString(it) == "android.intent.category.LAUNCHER" }) return current
+        }
+        return null
+    }
+
+    private fun inspect(f: File): Info = ZipFile(f).use { zf ->
+        val mEntry = zf.getEntry("AndroidManifest.xml") ?: throw CloneException("${f.name}: no AndroidManifest.xml")
+        val mx = Axml.parse(zf.getInputStream(mEntry).readBytes())
+        val els = mx.elements()
+        val root = els.firstOrNull { mx.elementName(it) == "manifest" } ?: throw CloneException("${f.name}: bad manifest")
+        fun rootAttr(n: String) = root.attrs.firstOrNull { mx.attrName(it) == n }
+        val pkg = rootAttr("package")?.let { mx.attrString(it) } ?: throw CloneException("${f.name}: manifest has no package")
+        Info(
+            f, pkg,
+            split = rootAttr("split")?.let { mx.attrString(it) },
+            splitRequired = rootAttr("isSplitRequired")?.let { mx.attrString(it) == "true" || it.data == -1 } ?: false,
+            authorities = els.filter { mx.elementName(it) == "provider" }
+                .mapNotNull { e -> e.attrs.firstOrNull { mx.attrName(it) == "authorities" }?.let { mx.attrString(it) } },
+            perms = els.filter { mx.elementName(it) == "permission" }
+                .mapNotNull { e -> e.attrs.firstOrNull { mx.attrName(it) == "name" }?.let { mx.attrString(it) } },
+            hasLauncher = findLauncher(mx) != null,
+        )
+    }
+
+    /**
+     * Clones one app. [inputs] is the base APK alone, or the base plus all of its config/feature splits.
+     * Every output is written to [outDir] and signed with the same key, so they install together as one app.
+     */
+    fun cloneAll(
+        inputs: List<File>, outDir: File, opts: CloneOptions,
         key: PrivateKey, certs: List<X509Certificate>, log: (String) -> Unit = {},
     ): CloneReport {
+        if (inputs.isEmpty()) throw CloneException("No APK given")
+        val infos = inputs.map { inspect(it) }
+        val old = infos.first().pkg
+        infos.firstOrNull { it.pkg != old }?.let { throw CloneException("${it.file.name} belongs to ${it.pkg}, not $old") }
+        if (old == opts.newPackage) throw CloneException("New package must differ from $old")
+        val bases = infos.filter { it.split == null }
+        if (bases.isEmpty()) throw CloneException("No base APK among the files")
+        if (bases.size > 1) throw CloneException("More than one base APK among the files")
+        val base = bases[0]
+        if (base.splitRequired && infos.size == 1)
+            throw CloneException("This APK is only part of a split app; all of its APK files are needed")
+        val launcherApk = if (opts.clockFilters) infos.firstOrNull { it.hasLauncher } ?: throw CloneException("No launcher activity found") else null
+
+        // The rename map must cover every APK: a feature split can define providers and permissions too.
+        val names = Names(old, opts.newPackage, infos.flatMap { it.authorities }, infos.flatMap { it.perms })
+        log("renaming $old -> ${opts.newPackage} (${names.size} identifiers, ${infos.size} APK file${if (infos.size == 1) "" else "s"})")
+
+        outDir.mkdirs()
+        val used = HashSet<String>()
+        val outputs = ArrayList<File>()
+        val c = Counters()
+        try {
+            for (info in infos) {
+                var name = if (info === base) "base.apk" else info.file.name
+                while (!used.add(name)) name = "x_$name"
+                val out = File(outDir, name)
+                outputs.add(out)
+                val tag = if (infos.size == 1) "" else "[${info.split ?: "base"}] "
+                process(info, out, names, opts, isBase = info === base, addFilters = info === launcherApk, key, certs, c) { log(tag + it) }
+            }
+        } catch (t: Throwable) {
+            outputs.forEach { it.delete() }
+            throw t
+        }
+        return CloneReport(old, names.size, c.xml, c.dex, outputs)
+    }
+
+    private fun process(
+        info: Info, output: File, names: Names, opts: CloneOptions, isBase: Boolean, addFilters: Boolean,
+        key: PrivateKey, certs: List<X509Certificate>, c: Counters, log: (String) -> Unit,
+    ) {
+        val old = info.pkg
         val unsigned = File(output.parentFile, output.name + ".unsigned")
         try {
-            ZipFile(input).use { zf ->
-                val mEntry = zf.getEntry("AndroidManifest.xml") ?: throw CloneException("No AndroidManifest.xml")
-                val mx = Axml.parse(zf.getInputStream(mEntry).readBytes())
+            ZipFile(info.file).use { zf ->
+                val mx = Axml.parse(zf.getInputStream(zf.getEntry("AndroidManifest.xml")).readBytes())
                 val els = mx.elements()
-                val root = els.firstOrNull { mx.elementName(it) == "manifest" } ?: throw CloneException("Bad manifest")
-                val pkgAttr = root.attrs.firstOrNull { mx.attrName(it) == "package" } ?: throw CloneException("Manifest has no package")
-                val old = mx.attrString(pkgAttr)!!
-                if (old == opts.newPackage) throw CloneException("New package must differ from $old")
-                if (root.attrs.any { mx.attrName(it) == "split" || mx.attrName(it) == "isSplitRequired" } ||
-                    zf.getEntry("classes.dex") == null)
-                    throw CloneException("Split APKs / app bundles are not supported")
-                if (root.attrs.any { mx.attrName(it) == "sharedUserId" })
+                val root = els.first { mx.elementName(it) == "manifest" }
+                if (isBase && root.attrs.any { mx.attrName(it) == "sharedUserId" })
                     log("warning: sharedUserId is set; the clone cannot share the original's UID")
-
-                val authorities = els.filter { mx.elementName(it) == "provider" }
-                    .mapNotNull { e -> e.attrs.firstOrNull { mx.attrName(it) == "authorities" }?.let { mx.attrString(it) } }
-                val perms = els.filter { mx.elementName(it) == "permission" }
-                    .mapNotNull { e -> e.attrs.firstOrNull { mx.attrName(it) == "name" }?.let { mx.attrString(it) } }
-                val names = Names(old, opts.newPackage, authorities, perms)
-                log("renaming $old -> ${opts.newPackage} (${names.size} identifiers)")
 
                 // 1) expand relative class names while they still refer to the old package
                 for (e in els) {
@@ -56,35 +127,22 @@ object ApkCloner {
                         if (mx.attrName(a) !in CLASS_ATTRS) continue
                         val v = mx.attrString(a) ?: continue
                         if (v.isEmpty()) continue
-                        if (mx.elementName(e) != "application" && mx.attrName(a) == "name" || mx.elementName(e) == "application") {
-                            val full = when {
-                                v.startsWith(".") -> old + v
-                                !v.contains('.') -> "$old.$v"
-                                else -> null
-                            }
-                            if (full != null) mx.setAttrString(a, full)
-                        } else if (mx.attrName(a) != "name") {
-                            val full = when { v.startsWith(".") -> old + v; !v.contains('.') -> "$old.$v"; else -> null }
-                            if (full != null) mx.setAttrString(a, full)
+                        val full = when {
+                            v.startsWith(".") -> old + v
+                            !v.contains('.') -> "$old.$v"
+                            else -> null
                         }
+                        if (full != null) mx.setAttrString(a, full)
                     }
                 }
-                // 2) label
-                if (opts.label != null) {
-                    mx.elements().firstOrNull { mx.elementName(it) == "application" }
+                // 2) label (the base APK carries the app name)
+                if (isBase && opts.label != null) {
+                    els.firstOrNull { mx.elementName(it) == "application" }
                         ?.attrs?.firstOrNull { mx.attrName(it) == "label" }?.let { mx.setAttrString(it, opts.label) }
                 }
                 // 3) clock/alarm intent filters on the launcher activity
-                if (opts.clockFilters) {
-                    var current: Axml.Element? = null
-                    var launcher: Axml.Element? = null
-                    for (e in mx.elements()) {
-                        val n = mx.elementName(e)
-                        if (n == "activity" || n == "activity-alias") current = e
-                        if (n == "category" && current != null && launcher == null &&
-                            e.attrs.any { mx.attrString(it) == "android.intent.category.LAUNCHER" }) launcher = current
-                    }
-                    if (launcher == null) throw CloneException("No launcher activity found")
+                if (addFilters) {
+                    val launcher = findLauncher(mx)!!
                     val nameAttr = launcher.attrs.first { mx.attrName(it) == "name" }
                     val tree = Axml.Node("intent-filter", null,
                         ALARM_ACTIONS.map { Axml.Node("action", it) } + Axml.Node("category", "android.intent.category.DEFAULT"))
@@ -94,10 +152,8 @@ object ApkCloner {
                 mx.mapStrings { names.map(it) }
                 val manifestBytes = mx.write()
 
-                var xmlCount = 0; var dexCount = 0
                 val aligned = AlignedZip(BufferedOutputStream(FileOutputStream(unsigned), 1 shl 16))
-                val entries = zf.entries().toList()
-                for (ze in entries) {
+                for (ze in zf.entries().toList()) {
                     val n = ze.name
                     if (ze.isDirectory) continue
                     if (n.startsWith("META-INF/") && (n == "META-INF/MANIFEST.MF" || n.endsWith(".SF") || n.endsWith(".RSA") || n.endsWith(".DSA") || n.endsWith(".EC"))) continue
@@ -111,7 +167,7 @@ object ApkCloner {
                         n.startsWith("classes") && n.endsWith(".dex") -> {
                             val b = zf.getInputStream(ze).readBytes()
                             val p = try { DexPatcher.patch(b, names) } catch (ex: Exception) { throw CloneException("Can't process $n (${ex.javaClass.simpleName}: ${ex.message})") }
-                            if (p != null) { dexCount++; log("patched $n") }
+                            if (p != null) { c.dex++; log("patched $n") }
                             aligned.add(n, p ?: b, stored)
                         }
                         n.startsWith("res/") && n.endsWith(".xml") -> {
@@ -119,7 +175,7 @@ object ApkCloner {
                             var out = b
                             if (Axml.isAxml(b)) {
                                 val ax = Axml.parse(b)
-                                if (ax.mapStrings { names.map(it) }) { out = ax.write(); xmlCount++ }
+                                if (ax.mapStrings { names.map(it) }) { out = ax.write(); c.xml++ }
                             }
                             aligned.add(n, out, stored)
                         }
@@ -127,11 +183,10 @@ object ApkCloner {
                     }
                 }
                 aligned.finish()
-                log("signing")
-                val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
-                ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output).build().sign()
-                return CloneReport(old, names.size, xmlCount, dexCount)
             }
+            log("signing")
+            val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
+            ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output).build().sign()
         } finally {
             unsigned.delete()
         }

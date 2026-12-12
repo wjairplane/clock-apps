@@ -8,11 +8,11 @@ import java.security.cert.X509Certificate
 
 /** Command line wrapper used for testing the library on a computer. */
 fun main(args: Array<String>) {
-    if (args.size < 6) { println("usage: in.apk out.apk newPackage label keystore storepass [alias]"); return }
-    val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { FileInputStream(args[4]).use { load(it, args[5].toCharArray()) } }
-    val alias = args.getOrElse(6) { ks.aliases().nextElement() }
-    val key = ks.getKey(alias, args[5].toCharArray()) as PrivateKey
+    if (args.size < 6) { println("usage: outDir newPackage label keystore storepass in.apk [split.apk ...]"); return }
+    val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { FileInputStream(args[3]).use { load(it, args[4].toCharArray()) } }
+    val alias = ks.aliases().nextElement()
+    val key = ks.getKey(alias, args[4].toCharArray()) as PrivateKey
     val cert = ks.getCertificate(alias) as X509Certificate
-    val r = ApkCloner.clone(File(args[0]), File(args[1]), CloneOptions(args[2], args[3]), key, listOf(cert)) { println(it) }
-    println("done: ${r.oldPackage}, ${r.renamedNames} names, ${r.patchedXml} xml, ${r.patchedDex} dex")
+    val r = ApkCloner.cloneAll(args.drop(5).map { File(it) }, File(args[0]), CloneOptions(args[1], args[2]), key, listOf(cert)) { println(it) }
+    println("done: ${r.oldPackage}, ${r.renamedNames} names, ${r.patchedXml} xml, ${r.patchedDex} dex, ${r.outputs.size} apk")
 }

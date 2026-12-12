@@ -2,8 +2,10 @@ package com.example.clockmaker
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -22,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.core.content.FileProvider
 import clockmaker.ApkCloner
 import clockmaker.CloneException
 import clockmaker.CloneOptions
@@ -106,13 +107,6 @@ class MainActivity : Activity() {
     }
 
     private fun showCloneDialog(e: Entry) {
-        val splits = e.info.splitSourceDirs
-        if (splits != null && splits.isNotEmpty()) {
-            AlertDialog.Builder(this).setTitle(e.label)
-                .setMessage("This app is split into several APK files, which Clock Maker can't clone yet.")
-                .setPositiveButton("OK", null).show()
-            return
-        }
         val dp = resources.displayMetrics.density
         val pkg = EditText(this).apply { setText(e.pkg + ".clock"); isSingleLine = true }
         val label = EditText(this).apply { setText(e.label + " Clock"); isSingleLine = true }
@@ -141,12 +135,12 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val dir = File(cacheDir, "clones").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val out = File(dir, "$newPkg.apk")
+                val sources = listOf(e.info.sourceDir) + (e.info.splitSourceDirs?.toList() ?: emptyList())
                 val (key, certs) = Signer.get()
-                val r = ApkCloner.clone(File(e.info.sourceDir), out, CloneOptions(newPkg, label, clock), key, certs) { m ->
+                val r = ApkCloner.cloneAll(sources.map { File(it) }, dir, CloneOptions(newPkg, label, clock), key, certs) { m ->
                     runOnUiThread { msg.text = m }
                 }
-                runOnUiThread { dlg.dismiss(); install(out) }
+                runOnUiThread { dlg.dismiss(); install(newPkg, r.outputs) }
             } catch (ex: CloneException) {
                 runOnUiThread { dlg.dismiss(); error(ex.message ?: "Failed") }
             } catch (ex: Throwable) {
@@ -159,7 +153,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Couldn't clone").setMessage(m).setPositiveButton("OK", null).show()
     }
 
-    private fun install(apk: File) {
+    private fun install(newPkg: String, apks: List<File>) {
         if (!packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(this).setTitle("Allow installs")
                 .setMessage("Allow Clock Maker to install apps, then clone again.")
@@ -168,8 +162,24 @@ class MainActivity : Activity() {
                 }.setNegativeButton("Cancel", null).show()
             return
         }
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", apk)
-        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        try {
+            val installer = packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(newPkg) }
+            val id = installer.createSession(params)
+            installer.openSession(id).use { session ->
+                for (f in apks) {
+                    f.inputStream().use { input ->
+                        session.openWrite(f.name, 0, f.length()).use { out -> input.copyTo(out); session.fsync(out) }
+                    }
+                }
+                val result = PendingIntent.getBroadcast(
+                    this, id, Intent(this, InstallReceiver::class.java).setPackage(packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(result.intentSender)
+            }
+        } catch (ex: Exception) {
+            error("Install failed: " + ex.message)
+        }
     }
 }

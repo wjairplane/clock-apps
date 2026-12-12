@@ -64,7 +64,8 @@ Class names and the app's own intent action strings are left alone.
 - **It starts empty.** The copy has its own data, settings and library, separate from the original.
 - **Apps can break.** Sign-in tied to the original package (Google/Firebase/Kakao), hardcoded
   package checks in native code, and `sharedUserId` apps may not work.
-  Split APKs / app bundles must be merged into a single APK first.
+  `clone_apk.py` takes one APK, so a split app / app bundle must be merged into a single APK first
+  (Clock Maker handles splits itself).
 - Both apps answer the same intents, so Android may show a chooser.
 
 ## Tested
@@ -85,7 +86,11 @@ This repo contains the tool only; it does not ship any third-party APKs.
 2. Choose the new package name (default `<package>.clock`) and app name.
 3. It copies the app's APK, renames the package, provider authorities and permissions (manifest,
    resources and dex string constants), adds the clock/alarm intent filters, signs it with a key kept in
-   the Android Keystore, and opens the system installer.
+   the Android Keystore, and installs it through the system installer.
+
+**Split apps** (base APK plus config/feature splits, which is how most apps from Google Play are
+installed) work too. Every APK of the app is cloned with one shared rename map and signed with the same
+key, and all of them are installed together in a single install session.
 
 Clock Maker is itself declared as a clock/alarm handler.
 
@@ -96,15 +101,19 @@ entry point that was used to test it against a real APK on a computer:
 ```bash
 cd clock-maker
 gradle :core:installDist
-core/build/install/core/bin/core in.apk out.apk com.new.package "New Label" keystore.jks storepass
+core/build/install/core/bin/core outDir com.new.package "New Label" keystore.jks storepass base.apk [split.apk ...]
 gradle :app:assembleDebug     # needs ANDROID_HOME
 ```
 
-Limits (in addition to the ones above): split APKs / app bundles are refused; dex files with versions
+Limits (in addition to the ones above): dex files with versions
 dexlib2 can't read fail with an error; large apps need memory, so the app asks for a large heap; the
-installer needs "install unknown apps" enabled for Clock Maker.
+installer needs "install unknown apps" enabled for Clock Maker. An app that is only part of a split
+set (a lone config split, or a base that requires its splits) is refused with an error.
 
-Verification done: the library's output for Samsung Music 16.2.46.0 was checked with `apksigner`, `aapt`
+Verification done: a real split set (base plus density, language and ABI config splits, made with
+bundletool) was cloned; all APKs verify with `apksigner`, share one signing certificate, have the new
+package name in the manifest and resource table, and the native library stays 4096-aligned. The app's
+own install session (`PackageInstaller`) has not been run on a device. The library's output for Samsung Music 16.2.46.0 was checked with `apksigner`, `aapt`
 and a full apktool decode. Its decoded code and resources match the build made with apktool (apart from
 default static-field initialisers, which dexlib2 omits and which mean the same thing). It has not been
 run on a device yet.
