@@ -5,13 +5,16 @@ import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -30,6 +33,7 @@ import clockmaker.ApkCloner
 import clockmaker.CloneException
 import clockmaker.CloneOptions
 import java.io.File
+import java.io.IOException
 
 class MainActivity : Activity() {
     private class Entry(val pkg: String, val label: String, val icon: Drawable, val info: ApplicationInfo)
@@ -142,7 +146,7 @@ class MainActivity : Activity() {
                 val r = ApkCloner.cloneAll(sources.map { File(it) }, dir, CloneOptions(newPkg, label, clock), key, certs) { m ->
                     runOnUiThread { msg.text = m }
                 }
-                runOnUiThread { dlg.dismiss(); install(newPkg, r.outputs) }
+                runOnUiThread { dlg.dismiss(); cloneReady(newPkg, r.outputs) }
             } catch (ex: CloneException) {
                 runOnUiThread { dlg.dismiss(); error(ex.message ?: "Failed") }
             } catch (ex: Throwable) {
@@ -161,6 +165,52 @@ class MainActivity : Activity() {
             .setNeutralButton("Copy") { _, _ ->
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("error", m))
             }.show()
+    }
+
+    private fun cloneReady(newPkg: String, apks: List<File>) {
+        AlertDialog.Builder(this).setTitle("Clone ready")
+            .setMessage("$newPkg (${apks.size} APK file${if (apks.size == 1) "" else "s"}) is signed and ready.")
+            .setPositiveButton("Install") { _, _ -> install(newPkg, apks) }
+            .setNeutralButton("Save for adb") { _, _ -> saveForAdb(newPkg, apks) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun saveForAdb(newPkg: String, apks: List<File>) {
+        try {
+            val dir: String
+            if (Build.VERSION.SDK_INT >= 29) {
+                val rel = "Download/ClockMaker/$newPkg/"
+                val coll = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                contentResolver.delete(coll, "${MediaStore.MediaColumns.RELATIVE_PATH}=?", arrayOf(rel))
+                for (f in apks) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
+                    }
+                    val uri = contentResolver.insert(coll, values) ?: throw IOException("Couldn't create ${f.name}")
+                    contentResolver.openOutputStream(uri)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+                }
+                dir = "/sdcard/" + rel.trimEnd('/')
+            } else {
+                val target = File(getExternalFilesDir(null), "ClockMaker/$newPkg").apply { deleteRecursively(); mkdirs() }
+                apks.forEach { it.copyTo(File(target, it.name)) }
+                dir = target.absolutePath
+            }
+            val cmd = "adb shell \"pm install-multiple -r $dir/*.apk\""
+            val dp = resources.displayMetrics.density
+            val text = TextView(this).apply {
+                this.text = "Saved to $dir\n\nOn a computer with USB debugging, run:\n\n$cmd"
+                setTextIsSelectable(true); setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+            }
+            AlertDialog.Builder(this).setTitle("Saved for adb").setView(text)
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Copy command") { _, _ ->
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("adb", cmd))
+                }.show()
+        } catch (ex: Exception) {
+            error("Couldn't save the files: " + ex.javaClass.simpleName + ": " + ex.message)
+        }
     }
 
     private fun install(newPkg: String, apks: List<File>) {

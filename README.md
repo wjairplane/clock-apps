@@ -92,6 +92,11 @@ This repo contains the tool only; it does not ship any third-party APKs.
 installed) work too. Every APK of the app is cloned with one shared rename map and signed with the same
 key, and all of them are installed together in a single install session.
 
+After cloning you can **Install** (system installer dialog) or **Save for adb**, which writes the APKs to
+`Download/ClockMaker/<package>/` and shows the command to install them from a computer without the dialog:
+`adb shell "pm install-multiple -r /sdcard/Download/ClockMaker/<package>/*.apk"`. An app cannot skip the
+system dialog by itself; that needs adb (or a tool like Shizuku).
+
 Clock Maker is itself declared as a clock/alarm handler.
 
 Layout: `core/` is a plain Kotlin library (binary XML and resources.arsc editors, dex string rewriting
