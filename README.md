@@ -76,3 +76,35 @@ Class names and the app's own intent action strings are left alone.
 
 You are responsible for having the right to modify and run the APKs you feed in.
 This repo contains the tool only; it does not ship any third-party APKs.
+
+## Clock Maker (Android app)
+
+`clock-maker/` is a standalone Android app that does the same thing **on the phone, no computer needed**:
+
+1. Pick any installed app from the list.
+2. Choose the new package name (default `<package>.clock`) and app name.
+3. It copies the app's APK, renames the package, provider authorities and permissions (manifest,
+   resources and dex string constants), adds the clock/alarm intent filters, signs it with a key kept in
+   the Android Keystore, and opens the system installer.
+
+Clock Maker is itself declared as a clock/alarm handler.
+
+Layout: `core/` is a plain Kotlin library (binary XML and resources.arsc editors, dex string rewriting
+with dexlib2, zip aligner, apksig signing); `app/` is the Android UI. `core` also has a command-line
+entry point that was used to test it against a real APK on a computer:
+
+```bash
+cd clock-maker
+gradle :core:installDist
+core/build/install/core/bin/core in.apk out.apk com.new.package "New Label" keystore.jks storepass
+gradle :app:assembleDebug     # needs ANDROID_HOME
+```
+
+Limits (in addition to the ones above): split APKs / app bundles are refused; dex files with versions
+dexlib2 can't read fail with an error; large apps need memory, so the app asks for a large heap; the
+installer needs "install unknown apps" enabled for Clock Maker.
+
+Verification done: the library's output for Samsung Music 16.2.46.0 was checked with `apksigner`, `aapt`
+and a full apktool decode. Its decoded code and resources match the build made with apktool (apart from
+default static-field initialisers, which dexlib2 omits and which mean the same thing). It has not been
+run on a device yet.
