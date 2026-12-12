@@ -1,0 +1,78 @@
+# clock-apps
+
+Tools for making a copy of an Android app that **installs alongside the original**
+(different package name) and is **declared as a handler for the standard clock/alarm
+intents**, so Android lists it for alarm and timer requests.
+
+`clone_apk.py` does the whole job: decompile, rename, patch, rebuild, sign, check.
+
+## Requirements
+
+- Python 3, Java (JDK)
+- [apktool](https://apktool.org/) (jar or installed command)
+- Android SDK build-tools (`aapt`, `zipalign`, `apksigner`); `ANDROID_HOME` must point at the SDK
+
+## Usage
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+
+python3 clone_apk.py SamsungMusic.apk \
+    --package com.sec.android.app.musicclock \
+    --label "Music Clock" \
+    --apktool "java -jar apktool.jar" \
+    --out SamsungMusic-clock.apk
+```
+
+| Option | Meaning |
+|---|---|
+| `--package` | New package name (required). Must differ from the original. |
+| `--label` | New app label, so you can tell the copy from the original. |
+| `--no-clock` | Only clone under a new package; skip the clock/alarm intent filters. |
+| `--apktool` | apktool command, e.g. `"java -jar apktool.jar"` (or set `$APKTOOL`). |
+| `--sdk` | Android SDK directory (or set `$ANDROID_HOME`). |
+| `--keystore` | Sign with your own key (default: a throwaway debug key). |
+| `--keep` | Keep the temporary working directory for inspection. |
+
+Install the result with `adb install` or by opening the APK on the phone.
+
+## What it changes
+
+1. **Package name** in the manifest.
+2. **Content provider authorities.** Android refuses to install an app whose
+   authority is already taken, so every authority is renamed.
+3. **Permissions the app defines.** Same reason: two apps cannot define the same permission.
+4. **Strings in the code and resources** that name the old package or any of the renamed
+   authorities/permissions (`"com.old.pkg"`, `content://com.old.pkg/...`, `"com.old.pkg:process"`),
+   so the app keeps talking to its *own* providers and not the original's.
+5. **Clock/alarm filters.** An `activity-alias` on the launcher activity declares
+   `SET_ALARM`, `SHOW_ALARMS`, `SET_TIMER`, `SHOW_TIMERS`, `DISMISS_ALARM`,
+   `SNOOZE_ALARM` and `DISMISS_TIMER`.
+6. Rebuilds, zip-aligns, signs, then **checks that no authority or permission overlaps with
+   the original** (the script exits with an error if one does).
+
+Class names and the app's own intent action strings are left alone.
+
+## Limits
+
+- **Not a real clock.** The filters only make Android list the app for alarm/timer requests;
+  the app gets no alarm features. System shortcuts that are hard-wired to a specific clock package
+  (for example Samsung's lock-screen clock) may not pick it. Android has no "clock app" setting.
+- **Debug-signed.** The copy has a different signature from the original. It cannot update the
+  original, and features that depend on the original's signature (system integration,
+  signature permissions) may not work. Android may warn when installing.
+- **It starts empty.** The copy has its own data, settings and library, separate from the original.
+- **Apps can break.** Sign-in tied to the original package (Google/Firebase/Kakao), hardcoded
+  package checks in native code, and `sharedUserId` apps may not work.
+  Split APKs / app bundles must be merged into a single APK first.
+- Both apps answer the same intents, so Android may show a chooser.
+
+## Tested
+
+- Samsung Music 16.2.46.0 (`com.sec.android.app.music`) → `com.sec.android.app.musicclock`:
+  builds, installs next to the stock app and plays on a Samsung S24+.
+
+## Legal
+
+You are responsible for having the right to modify and run the APKs you feed in.
+This repo contains the tool only; it does not ship any third-party APKs.
