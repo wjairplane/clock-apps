@@ -1,10 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Needed to list the installed apps that can be cloned. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Needed to install the cloned APKs through the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Needed to show the "enter pairing code" notification when setting up adb. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- libadb-android declares no targetSdk, which makes the manifest merger add these legacy permissions. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />
 
     <application
         android:label="Clock Maker"
@@ -30,5 +39,6 @@
         </activity>
 
         <receiver android:name=".InstallReceiver" android:exported="false" />
+        <receiver android:name=".PairingReceiver" android:exported="false" />
     </application>
 </manifest>

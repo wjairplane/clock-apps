@@ -92,10 +92,16 @@ This repo contains the tool only; it does not ship any third-party APKs.
 installed) work too. Every APK of the app is cloned with one shared rename map and signed with the same
 key, and all of them are installed together in a single install session.
 
-After cloning you can **Install** (system installer dialog) or **Save for adb**, which writes the APKs to
-`Download/ClockMaker/<package>/` and shows the command to install them from a computer without the dialog:
-`adb shell "pm install-multiple -r /sdcard/Download/ClockMaker/<package>/*.apk"`. An app cannot skip the
-system dialog by itself; that needs adb (or a tool like Shizuku).
+After cloning you choose how to install:
+
+- **Install with adb (no dialog).** The app pairs once with the phone's own *Wireless debugging* (Android 11+),
+  then installs by streaming the APKs into a package-installer session over adb, so the system install
+  prompt never appears. First use: turn on Developer options > Wireless debugging, tap "Pair device with
+  pairing code", and type the code into the Clock Maker notification (or into the app, using split-screen).
+  It is paired once; later installs only need Wireless debugging switched on and Wi-Fi connected.
+- **Install with the system installer.** The normal install dialog.
+- **Save files for adb on a computer.** Writes the APKs to `Download/ClockMaker/<package>/` and shows
+  `adb shell "pm install-multiple -r /sdcard/Download/ClockMaker/<package>/*.apk"`.
 
 Clock Maker is itself declared as a clock/alarm handler.
 
@@ -114,6 +120,9 @@ Limits (in addition to the ones above): dex files with versions
 dexlib2 can't read fail with an error; large apps need memory, so the app asks for a large heap; the
 installer needs "install unknown apps" enabled for Clock Maker. An app that is only part of a split
 set (a lone config split, or a base that requires its splits) is refused with an error.
+
+Not tested on a device: the on-phone adb pairing and install (it uses the libadb-android library), and the
+install session. They were compiled and the key/certificate generation was checked on a computer.
 
 Verification done: a real split set (base plus density, language and ABI config splits, made with
 bundletool) was cloned; all APKs verify with `apksigner`, share one signing certificate, have the new

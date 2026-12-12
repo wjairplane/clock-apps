@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -32,6 +33,7 @@ import android.widget.TextView
 import clockmaker.ApkCloner
 import clockmaker.CloneException
 import clockmaker.CloneOptions
+import io.github.muntashirakon.adb.AdbPairingRequiredException
 import java.io.File
 import java.io.IOException
 
@@ -168,11 +170,97 @@ class MainActivity : Activity() {
     }
 
     private fun cloneReady(newPkg: String, apks: List<File>) {
-        AlertDialog.Builder(this).setTitle("Clone ready")
-            .setMessage("$newPkg (${apks.size} APK file${if (apks.size == 1) "" else "s"}) is signed and ready.")
-            .setPositiveButton("Install") { _, _ -> install(newPkg, apks) }
-            .setNeutralButton("Save for adb") { _, _ -> saveForAdb(newPkg, apks) }
-            .setNegativeButton("Close", null).show()
+        val items = arrayOf("Install with adb (no dialog)", "Install with the system installer", "Save files for adb on a computer")
+        AlertDialog.Builder(this).setTitle("$newPkg is ready (${apks.size} APK file${if (apks.size == 1) "" else "s"})")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> adbInstall(newPkg, apks)
+                    1 -> install(newPkg, apks)
+                    else -> saveForAdb(newPkg, apks)
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun adbInstall(newPkg: String, apks: List<File>) {
+        if (!AdbInstaller.supported) {
+            error("Installing through adb on the phone needs Android 11 or newer (it uses Wireless debugging).")
+            return
+        }
+        val dp = resources.displayMetrics.density
+        val msg = TextView(this).apply { text = "Starting…"; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+        val dlg = AlertDialog.Builder(this).setTitle("Installing $newPkg")
+            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(ProgressBar(context)); addView(msg) })
+            .setCancelable(false).show()
+        Thread {
+            try {
+                AdbInstaller.install(this, apks) { m -> runOnUiThread { msg.text = m } }
+                runOnUiThread {
+                    dlg.dismiss()
+                    AlertDialog.Builder(this).setTitle("Installed").setMessage("$newPkg is installed.").setPositiveButton("OK", null).show()
+                }
+            } catch (e: AdbPairingRequiredException) {
+                runOnUiThread { dlg.dismiss(); showAdbSetup(newPkg, apks, "This phone isn't paired with Clock Maker yet.") }
+            } catch (e: Throwable) {
+                val why = e.javaClass.simpleName + ": " + e.message
+                runOnUiThread { dlg.dismiss(); showAdbSetup(newPkg, apks, why) }
+            }
+        }.start()
+    }
+
+    private fun showAdbSetup(newPkg: String, apks: List<File>, reason: String) {
+        val items = arrayOf(
+            "Open developer options (then pair)",
+            "Enter the pairing code here",
+            "Try the install again",
+        )
+        AlertDialog.Builder(this).setTitle("Set up adb on this phone")
+            .setMessage(
+                reason + "\n\nOne-time setup:\n" +
+                    "1. Connect to Wi-Fi.\n" +
+                    "2. Developer options > Wireless debugging: turn it on.\n" +
+                    "3. Tap \"Pair device with pairing code\".\n" +
+                    "4. Pull down the notification shade and type the code into the Clock Maker notification.\n" +
+                    "5. Come back here and choose \"Try the install again\"."
+            )
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                        AdbInstaller.startPairingDiscovery(this)
+                        try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                        catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    }
+                    1 -> askPairingCode(newPkg, apks)
+                    else -> adbInstall(newPkg, apks)
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun askPairingCode(newPkg: String, apks: List<File>) {
+        AdbInstaller.startPairingDiscovery(this)
+        val dp = resources.displayMetrics.density
+        val code = EditText(this).apply { hint = "6-digit pairing code"; isSingleLine = true; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+            addView(TextView(context).apply {
+                text = "Open \"Pair device with pairing code\" in Wireless debugging (use split-screen or a pop-up window so it stays open), then type its code here."
+            })
+            addView(code)
+        }
+        AlertDialog.Builder(this).setTitle("Pairing code").setView(box).setNegativeButton("Cancel", null)
+            .setPositiveButton("Pair") { _, _ ->
+                val c = code.text.toString()
+                Thread {
+                    try {
+                        AdbInstaller.pair(this, AdbInstaller.pairingPort, c)
+                        AdbInstaller.stopPairingDiscovery()
+                        runOnUiThread { adbInstall(newPkg, apks) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { showAdbSetup(newPkg, apks, "Pairing failed: " + e.message) }
+                    }
+                }.start()
+            }.show()
     }
 
     private fun saveForAdb(newPkg: String, apks: List<File>) {

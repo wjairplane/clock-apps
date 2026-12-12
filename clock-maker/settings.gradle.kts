@@ -1,4 +1,9 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositories {
+        google(); mavenCentral()
+        maven("https://jitpack.io") { content { includeGroupByRegex("com\\.github\\..*") } }
+    }
+}
 rootProject.name = "ClockMaker"
 include(":core", ":app")
