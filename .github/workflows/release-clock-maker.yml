@@ -1,0 +1,65 @@
+name: Release Clock Maker
+
+# Builds, signs and publishes clock-maker/ as a GitHub release (tag v<clockmaker.version>).
+# Start it by pushing a tag like v1.1.0, or with "Run workflow" on the Actions tab.
+# Needs the repository secret CLOCKMAKER_KEYSTORE_B64 (the signing keystore, base64). Updates only install
+# over a copy signed with the same key, so always use the same keystore.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Read the version
+        id: version
+        run: |
+          v=$(grep '^clockmaker.version=' clock-maker/gradle.properties | cut -d= -f2)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match clockmaker.version $v"; exit 1
+          fi
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.CLOCKMAKER_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Secret CLOCKMAKER_KEYSTORE_B64 is not set"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
+      - name: Test and build
+        working-directory: clock-maker
+        env:
+          CLOCKMAKER_KEYSTORE: ${{ runner.temp }}/release.keystore
+          CLOCKMAKER_KS_PASS: ${{ secrets.CLOCKMAKER_KS_PASS || 'android' }}
+          CLOCKMAKER_KS_ALIAS: ${{ secrets.CLOCKMAKER_KS_ALIAS || 'androiddebugkey' }}
+        run: gradle :core:test :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cp clock-maker/app/build/outputs/apk/release/app-release.apk ClockMaker.apk
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" ClockMaker.apk --clobber
+          else
+            gh release create "v$VERSION" ClockMaker.apk --target "$GITHUB_SHA" \
+              --title "Clock Maker $VERSION" --generate-notes
+          fi
