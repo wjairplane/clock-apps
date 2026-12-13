@@ -50,6 +50,7 @@ def main():
     ap.add_argument("--label", help="new app label (literal text)")
     ap.add_argument("--out", help="output APK (default: <name>-clone.apk)")
     ap.add_argument("--no-clock", action="store_true", help="do not add the clock/alarm intent filters")
+    ap.add_argument("--hide", action="store_true", help="hide the app from the app drawer (LAUNCHER -> INFO)")
     ap.add_argument("--apktool", default=os.environ.get("APKTOOL", "apktool"),
                     help='apktool command, e.g. "java -jar apktool.jar" (or $APKTOOL)')
     ap.add_argument("--sdk", default=os.environ.get("ANDROID_HOME"), help="Android SDK dir (or $ANDROID_HOME)")
@@ -148,6 +149,9 @@ def main():
             m = m.replace("</application>", alias + "</application>", 1)
         else:
             print("[3/6] skipped clock/alarm filters")
+        if a.hide:
+            print("      hiding from the app drawer")
+            m = m.replace("android.intent.category.LAUNCHER", "android.intent.category.INFO")
         open(mpath, "w", encoding="utf-8").write(m)
 
         print("[4/6] building")

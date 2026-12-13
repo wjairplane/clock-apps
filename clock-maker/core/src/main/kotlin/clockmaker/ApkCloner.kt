@@ -8,7 +8,11 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.zip.ZipFile
 
-class CloneOptions(val newPackage: String, val label: String?, val clockFilters: Boolean = true)
+class CloneOptions(
+    val newPackage: String, val label: String?, val clockFilters: Boolean = true,
+    /** Keep the app out of the app drawer: LAUNCHER categories become INFO (a front door that is not listed). */
+    val hideFromLauncher: Boolean = false,
+)
 
 class CloneReport(
     val oldPackage: String, val renamedNames: Int, val patchedXml: Int, val patchedDex: Int,
@@ -153,6 +157,10 @@ object ApkCloner {
                         ALARM_ACTIONS.map { Axml.Node("action", it) } + Axml.Node("category", "android.intent.category.DEFAULT"))
                     mx.appendChildTree(launcher, tree, nameAttr.ns, nameAttr.name)
                     log("added clock/alarm intent filters")
+                }
+                if (opts.hideFromLauncher) {
+                    mx.mapStrings { if (it == "android.intent.category.LAUNCHER") "android.intent.category.INFO" else null }
+                    log("hidden from the app drawer")
                 }
                 mx.mapStrings { names.map(it) }
                 val manifestBytes = mx.write()

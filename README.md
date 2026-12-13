@@ -103,6 +103,11 @@ After cloning you choose how to install:
 - **Save files for adb on a computer.** Writes the APKs to `Download/ClockMaker/<package>/` and shows
   `adb shell "pm install-multiple -r /sdcard/Download/ClockMaker/<package>/*.apk"`.
 
+**Hide from the app drawer.** Tick this when cloning (or pass `--hide` to `clone_apk.py` / the CLI) and the
+`LAUNCHER` category is replaced by `INFO`, the standard "front door that is not listed in the app drawer".
+The app still handles the clock/alarm requests and still appears in Settings > Apps, from where it can be
+opened. (One UI can also hide any app itself: Settings > Home screen > Hide apps on Home and Apps screens.)
+
 Clock Maker is itself declared as a clock/alarm handler.
 
 Layout: `core/` is a plain Kotlin library (binary XML and resources.arsc editors, dex string rewriting

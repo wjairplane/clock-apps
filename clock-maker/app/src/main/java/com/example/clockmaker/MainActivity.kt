@@ -119,10 +119,11 @@ class MainActivity : Activity() {
         val pkg = EditText(this).apply { setText(e.pkg + ".clock"); isSingleLine = true }
         val label = EditText(this).apply { setText(e.label + " Clock"); isSingleLine = true }
         val clock = CheckBox(this).apply { text = "Declare as clock/alarm app"; isChecked = true }
+        val hide = CheckBox(this).apply { text = "Hide from the app drawer (still opens from clock/alarm requests and Settings > Apps)" }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
             addView(TextView(context).apply { text = "New package name" }); addView(pkg)
-            addView(TextView(context).apply { text = "New app name" }); addView(label); addView(clock)
+            addView(TextView(context).apply { text = "New app name" }); addView(label); addView(clock); addView(hide)
         }
         AlertDialog.Builder(this).setTitle("Clone " + e.label).setView(box)
             .setNegativeButton("Cancel", null)
@@ -130,11 +131,11 @@ class MainActivity : Activity() {
                 val p = pkg.text.toString().trim()
                 if (!Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+").matches(p)) {
                     AlertDialog.Builder(this).setMessage("Invalid package name.").setPositiveButton("OK", null).show()
-                } else runClone(e, p, label.text.toString().trim().ifEmpty { null }, clock.isChecked)
+                } else runClone(e, p, label.text.toString().trim().ifEmpty { null }, clock.isChecked, hide.isChecked)
             }.show()
     }
 
-    private fun runClone(e: Entry, newPkg: String, label: String?, clock: Boolean) {
+    private fun runClone(e: Entry, newPkg: String, label: String?, clock: Boolean, hide: Boolean) {
         val dp = resources.displayMetrics.density
         val msg = TextView(this).apply { text = "Starting…"; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
         val dlg = AlertDialog.Builder(this).setTitle("Cloning " + e.label)
@@ -145,7 +146,7 @@ class MainActivity : Activity() {
                 val dir = File(cacheDir, "clones").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val sources = listOf(e.info.sourceDir) + (e.info.splitSourceDirs?.toList() ?: emptyList())
                 val (key, certs) = Signer.get()
-                val r = ApkCloner.cloneAll(sources.map { File(it) }, dir, CloneOptions(newPkg, label, clock), key, certs) { m ->
+                val r = ApkCloner.cloneAll(sources.map { File(it) }, dir, CloneOptions(newPkg, label, clock, hide), key, certs) { m ->
                     runOnUiThread { msg.text = m }
                 }
                 runOnUiThread { dlg.dismiss(); cloneReady(newPkg, r.outputs) }
