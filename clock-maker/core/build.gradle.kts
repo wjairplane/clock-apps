@@ -7,5 +7,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation("org.smali:dexlib2:2.5.2")
     implementation("com.android.tools.build:apksig:8.5.2")
+    testImplementation(kotlin("test"))
 }
 application { mainClass.set("clockmaker.CliKt") }
+tasks.test { useJUnit() }

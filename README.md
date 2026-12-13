@@ -110,6 +110,22 @@ opened. (One UI can also hide any app itself: Settings > Home screen > Hide apps
 
 Clock Maker is itself declared as a clock/alarm handler.
 
+### Download and updates
+
+The latest build is on the [Releases page](https://github.com/wjairplane/clock-apps/releases) as `ClockMaker.apk`.
+Clock Maker checks that page when it starts and shows "Update X available" under the title. Tapping it
+downloads the APK, checks the SHA-256 digest GitHub publishes for it, checks that it is the same app signed
+with the same key and newer, and then hands it to the installer.
+
+For maintainers:
+
+- The version lives in `clock-maker/gradle.properties` (`clockmaker.version`); the versionCode is derived from it.
+  A release must be tagged `v<version>` and carry one `.apk` asset.
+- **Updates only install over the same signing key.** Build the release with
+  `CLOCKMAKER_KEYSTORE=/path/to/keystore gradle :app:assembleRelease` (optional `CLOCKMAKER_KS_PASS`,
+  `CLOCKMAKER_KS_ALIAS`, `CLOCKMAKER_KEY_PASS`; defaults are `android` and `androiddebugkey`). Keep that keystore
+  safe and out of git; if it is lost, users have to uninstall and reinstall once.
+
 Layout: `core/` is a plain Kotlin library (binary XML and resources.arsc editors, dex string rewriting
 with dexlib2, zip aligner, apksig signing); `app/` is the Android UI. `core` also has a command-line
 entry point that was used to test it against a real APK on a computer:

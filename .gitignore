@@ -1,3 +1,4 @@
 *.apk
 *.jks
 __pycache__/
+*.keystore

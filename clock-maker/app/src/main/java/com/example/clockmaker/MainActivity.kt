@@ -34,6 +34,7 @@ import android.widget.TextView
 import clockmaker.ApkCloner
 import clockmaker.CloneException
 import clockmaker.CloneOptions
+import clockmaker.Versions
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import java.io.File
 import java.io.IOException
@@ -45,6 +46,8 @@ class MainActivity : Activity() {
     private var shown: List<Entry> = emptyList()
     private lateinit var status: TextView
     private lateinit var list: ListView
+    private lateinit var updateRow: TextView
+    private var pendingUpdate: Updater.Release? = null
     private val installPrefs by lazy { getSharedPreferences(InstallReceiver.PREFS, MODE_PRIVATE) }
     private val installErrorListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == InstallReceiver.KEY_ERROR) runOnUiThread { showInstallError() }
@@ -89,6 +92,11 @@ class MainActivity : Activity() {
         status = TextView(this).apply {
             text = "Loading apps…"; textSize = 13f; setTextColor(0xFF8B93A1.toInt()); setPadding(0, 0, 0, (8 * dp).toInt())
         }
+        updateRow = TextView(this).apply {
+            text = "Version ${currentVersion()} · tap to check for updates"; textSize = 12f; setTextColor(0xFF6FB1FF.toInt())
+            setPadding(0, (4 * dp).toInt(), 0, (8 * dp).toInt())
+            setOnClickListener { pendingUpdate?.let { showUpdateDialog(it) } ?: checkForUpdates(manual = true) }
+        }
         list = ListView(this).apply {
             adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, p, _ -> showCloneDialog(shown[p]) }
@@ -100,9 +108,10 @@ class MainActivity : Activity() {
                 text = "Pick an app. It is copied under a new package name, declared as a clock/alarm handler, signed and offered for install next to the original."
                 textSize = 12f; setTextColor(0xFF8B93A1.toInt()); setPadding(0, 0, 0, (8 * dp).toInt())
             })
-            addView(search); addView(status)
+            addView(updateRow); addView(search); addView(status)
             addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         })
+        checkForUpdates(manual = false)
         Thread {
             val pm = packageManager
             val apps = pm.getInstalledApplications(0)
@@ -128,6 +137,71 @@ class MainActivity : Activity() {
         val why = installPrefs.getString(InstallReceiver.KEY_ERROR, null) ?: return
         installPrefs.edit().remove(InstallReceiver.KEY_ERROR).apply()
         error("Android's installer said:\n\n$why", "Install failed")
+    }
+
+    private fun currentVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (manual) updateRow.text = "Checking for updates…"
+        Thread {
+            try {
+                val r = Updater.fetchLatest()
+                runOnUiThread {
+                    when {
+                        r != null && Versions.isNewer(r.version, currentVersion()) -> {
+                            pendingUpdate = r
+                            updateRow.text = "Update ${r.version} available · tap to install"
+                            if (manual) showUpdateDialog(r)
+                        }
+                        else -> {
+                            pendingUpdate = null
+                            updateRow.text = "Version ${currentVersion()} · " + (if (r == null) "no release found" else "up to date") + " · tap to check again"
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    updateRow.text = "Version ${currentVersion()} · couldn't check for updates · tap to retry"
+                    if (manual) error(e.javaClass.simpleName + ": " + e.message, "Couldn't check for updates")
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(r: Updater.Release) {
+        val mb = if (r.size > 0) " (%.1f MB)".format(r.size / 1_000_000.0) else ""
+        val notes = r.notes.trim().take(1500).ifEmpty { "No release notes." }
+        AlertDialog.Builder(this).setTitle("Update to ${r.version}")
+            .setMessage(notes + "\n\nDownload$mb and install?")
+            .setPositiveButton("Download and install") { _, _ -> downloadUpdate(r) }
+            .setNegativeButton("Later", null).show()
+    }
+
+    private fun downloadUpdate(r: Updater.Release) {
+        val dp = resources.displayMetrics.density
+        val msg = TextView(this).apply { text = "Starting…"; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+        val dlg = AlertDialog.Builder(this).setTitle("Downloading ${r.version}")
+            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(ProgressBar(context)); addView(msg) })
+            .setCancelable(false).show()
+        Thread {
+            try {
+                val dir = File(cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
+                val apk = File(dir, "ClockMaker-${r.version}.apk")
+                var last = 0L
+                Updater.download(r, apk) { done, total ->
+                    val now = System.currentTimeMillis()
+                    if (now - last > 200 || done == total) {
+                        last = now
+                        runOnUiThread { msg.text = if (total > 0) "%d%% (%.1f of %.1f MB)".format(done * 100 / total, done / 1e6, total / 1e6) else "%.1f MB".format(done / 1e6) }
+                    }
+                }
+                runOnUiThread { msg.text = "Checking the download…" }
+                Updater.verify(this, apk)
+                runOnUiThread { dlg.dismiss(); install(packageName, listOf(apk)) }
+            } catch (e: Throwable) {
+                runOnUiThread { dlg.dismiss(); error(e.javaClass.simpleName + ": " + e.message, "Update failed") }
+            }
+        }.start()
     }
 
     private fun filter(q: String) {

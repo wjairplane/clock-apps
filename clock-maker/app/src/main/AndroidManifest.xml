@@ -7,6 +7,8 @@
     <!-- Needed to install the cloned APKs through the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Needed to check GitHub for updates and download them. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Needed to show the "enter pairing code" notification when setting up adb. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
