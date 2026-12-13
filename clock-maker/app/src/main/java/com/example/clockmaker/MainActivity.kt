@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.PackageInstaller
@@ -44,6 +45,10 @@ class MainActivity : Activity() {
     private var shown: List<Entry> = emptyList()
     private lateinit var status: TextView
     private lateinit var list: ListView
+    private val installPrefs by lazy { getSharedPreferences(InstallReceiver.PREFS, MODE_PRIVATE) }
+    private val installErrorListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == InstallReceiver.KEY_ERROR) runOnUiThread { showInstallError() }
+    }
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = shown.size
@@ -108,6 +113,23 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        installPrefs.registerOnSharedPreferenceChangeListener(installErrorListener)
+        showInstallError()
+    }
+
+    override fun onPause() {
+        installPrefs.unregisterOnSharedPreferenceChangeListener(installErrorListener)
+        super.onPause()
+    }
+
+    private fun showInstallError() {
+        val why = installPrefs.getString(InstallReceiver.KEY_ERROR, null) ?: return
+        installPrefs.edit().remove(InstallReceiver.KEY_ERROR).apply()
+        error("Android's installer said:\n\n$why", "Install failed")
+    }
+
     private fun filter(q: String) {
         val s = q.trim().lowercase()
         shown = if (s.isEmpty()) all else all.filter { it.label.lowercase().contains(s) || it.pkg.contains(s) }
@@ -158,12 +180,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun error(m: String) {
+    private fun error(m: String, title: String = "Couldn't clone") {
         val dp = resources.displayMetrics.density
         val text = TextView(this).apply {
             this.text = m; setTextIsSelectable(true); setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
         }
-        AlertDialog.Builder(this).setTitle("Couldn't clone").setView(text)
+        AlertDialog.Builder(this).setTitle(title).setView(text)
             .setPositiveButton("OK", null)
             .setNeutralButton("Copy") { _, _ ->
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("error", m))

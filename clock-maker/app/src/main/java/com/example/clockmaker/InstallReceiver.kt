@@ -8,6 +8,11 @@ import android.os.Build
 import android.widget.Toast
 
 class InstallReceiver : BroadcastReceiver() {
+    companion object {
+        const val PREFS = "install"
+        const val KEY_ERROR = "error"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -16,9 +21,13 @@ class InstallReceiver : BroadcastReceiver() {
                 confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
             PackageInstaller.STATUS_SUCCESS -> Toast.makeText(context, "Installed", Toast.LENGTH_LONG).show()
-            else -> Toast.makeText(
-                context, "Install failed: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), Toast.LENGTH_LONG,
-            ).show()
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {}
+            else -> {
+                val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason"
+                // The main screen shows this in a dialog the next time it is visible (a toast is too easy to miss).
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ERROR, why).apply()
+                Toast.makeText(context, "Install failed: $why", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
