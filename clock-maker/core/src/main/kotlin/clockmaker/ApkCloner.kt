@@ -22,6 +22,15 @@ class CloneReport(
 class CloneException(msg: String) : Exception(msg)
 
 object ApkCloner {
+    /**
+     * The Android version every output is signed for. Without it apksig reads the minimum version from each
+     * APK's manifest, and a config split (split_config.arm64_v8a.apk and the like) has no <uses-sdk>, so it
+     * counts as Android 1 and gets a SHA-1 v1 signature. The clone key in the Android Keystore only allows
+     * SHA-256, so signing the split failed with InvalidKeyException. Clock Maker itself needs Android 7.0
+     * (API 24), and clones are only installed on the phone that made them, so 24 is always safe.
+     */
+    const val SIGNING_MIN_SDK = 24
+
     val ALARM_ACTIONS = listOf(
         "SET_ALARM", "SHOW_ALARMS", "SET_TIMER", "SHOW_TIMERS", "DISMISS_ALARM", "SNOOZE_ALARM", "DISMISS_TIMER"
     ).map { "android.intent.action.$it" }
@@ -201,7 +210,8 @@ object ApkCloner {
             stage = "signing the output"
             log("signing")
             val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
-            ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output).build().sign()
+            ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output)
+                .setMinSdkVersion(SIGNING_MIN_SDK).build().sign()
         } catch (e: CloneException) {
             throw e
         } catch (e: Throwable) {
