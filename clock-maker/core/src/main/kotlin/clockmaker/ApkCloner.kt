@@ -30,7 +30,7 @@ object ApkCloner {
     private val COMPONENTS = setOf("application", "activity", "activity-alias", "service", "receiver", "provider")
 
     private class Info(
-        val file: File, val pkg: String, val split: String?, val splitRequired: Boolean,
+        val file: File, val pkg: String, val split: String?, val splitRequired: Boolean, val minSdk: Int?,
         val authorities: List<String>, val perms: List<String>, val hasLauncher: Boolean,
     )
 
@@ -61,6 +61,8 @@ object ApkCloner {
             f, pkg,
             split = rootAttr("split")?.let { mx.attrString(it) },
             splitRequired = rootAttr("isSplitRequired")?.let { mx.attrString(it) == "true" || it.data == -1 } ?: false,
+            minSdk = els.firstOrNull { mx.elementName(it) == "uses-sdk" }?.attrs?.firstOrNull { mx.attrName(it) == "minSdkVersion" }
+                ?.takeIf { it.dataType == 0x10 }?.data,
             authorities = els.filter { mx.elementName(it) == "provider" }
                 .mapNotNull { e -> e.attrs.firstOrNull { mx.attrName(it) == "authorities" }?.let { mx.attrString(it) } },
             perms = els.filter { mx.elementName(it) == "permission" }
@@ -94,6 +96,9 @@ object ApkCloner {
         val names = Names(old, opts.newPackage, infos.flatMap { it.authorities }, infos.flatMap { it.perms })
         log("renaming $old -> ${opts.newPackage} (${names.size} identifiers, ${infos.size} APK file${if (infos.size == 1) "" else "s"})")
 
+        // Splits have no uses-sdk of their own, so every APK of the app is signed for the base app's minimum SDK (at least 24, so no SHA-1 v1 signature).
+        val signingMinSdk = maxOf(24, base.minSdk ?: 24)
+
         outDir.mkdirs()
         val used = HashSet<String>()
         val outputs = ArrayList<File>()
@@ -105,7 +110,7 @@ object ApkCloner {
                 val out = File(outDir, name)
                 outputs.add(out)
                 val tag = if (infos.size == 1) "" else "[${info.split ?: "base"}] "
-                process(info, out, names, opts, isBase = info === base, addFilters = info === launcherApk, key, certs, c) { log(tag + it) }
+                process(info, out, names, opts, isBase = info === base, addFilters = info === launcherApk, key, certs, signingMinSdk, c) { log(tag + it) }
             }
         } catch (t: Throwable) {
             outputs.forEach { it.delete() }
@@ -114,9 +119,28 @@ object ApkCloner {
         return CloneReport(old, names.size, c.xml, c.dex, outputs)
     }
 
+    /**
+     * Signs [input] into [output]. [minSdk] tells apksig the oldest Android version to support; without it
+     * apksig reads uses-sdk from the manifest and, for a split that has none, assumes a very old version and
+     * adds a SHA-1 JAR signature, which a key limited to SHA-256 (the Android Keystore key) refuses.
+     */
+    internal fun sign(input: File, output: File, key: PrivateKey, certs: List<X509Certificate>, minSdk: Int?) {
+        val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
+        ApkSigner.Builder(listOf(cfg)).setInputApk(input).setOutputApk(output)
+            .apply {
+                if (minSdk != null) setMinSdkVersion(minSdk)
+                // Android 7+ checks the v2/v3 signatures; the old JAR (v1) signature is not needed there.
+                if (minSdk != null && minSdk >= 24) setV1SigningEnabled(false)
+            }
+            .build().sign()
+    }
+
+    private fun describe(t: Throwable): String =
+        generateSequence(t) { it.cause }.take(3).joinToString(" <- ") { it.javaClass.simpleName + ": " + it.message }
+
     private fun process(
         info: Info, output: File, names: Names, opts: CloneOptions, isBase: Boolean, addFilters: Boolean,
-        key: PrivateKey, certs: List<X509Certificate>, c: Counters, log: (String) -> Unit,
+        key: PrivateKey, certs: List<X509Certificate>, signingMinSdk: Int, c: Counters, log: (String) -> Unit,
     ) {
         val old = info.pkg
         val unsigned = File(output.parentFile, output.name + ".unsigned")
@@ -200,12 +224,11 @@ object ApkCloner {
             }
             stage = "signing the output"
             log("signing")
-            val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
-            ApkSigner.Builder(listOf(cfg)).setInputApk(unsigned).setOutputApk(output).build().sign()
+            sign(unsigned, output, key, certs, signingMinSdk)
         } catch (e: CloneException) {
             throw e
         } catch (e: Throwable) {
-            throw CloneException("${info.file.name}, $stage: ${e.javaClass.simpleName}: ${e.message}")
+            throw CloneException("${info.file.name}, $stage: ${describe(e)}")
         } finally {
             unsigned.delete()
         }
