@@ -2,4 +2,3 @@
 *.jks
 __pycache__/
 *.keystore
-!clock-maker/core/src/test/resources/*.apk

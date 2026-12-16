@@ -22,6 +22,15 @@ class CloneReport(
 class CloneException(msg: String) : Exception(msg)
 
 object ApkCloner {
+    /**
+     * The Android version every output is signed for. Without it apksig reads the minimum version from each
+     * APK's manifest, and a config split (split_config.arm64_v8a.apk and the like) has no <uses-sdk>, so it
+     * counts as Android 1 and gets a SHA-1 v1 signature. The clone key in the Android Keystore only allows
+     * SHA-256, so signing the split failed with InvalidKeyException. Clock Maker itself needs Android 7.0
+     * (API 24), and clones are only installed on the phone that made them, so 24 is always safe.
+     */
+    const val SIGNING_MIN_SDK = 24
+
     val ALARM_ACTIONS = listOf(
         "SET_ALARM", "SHOW_ALARMS", "SET_TIMER", "SHOW_TIMERS", "DISMISS_ALARM", "SNOOZE_ALARM", "DISMISS_TIMER"
     ).map { "android.intent.action.$it" }
@@ -96,8 +105,8 @@ object ApkCloner {
         val names = Names(old, opts.newPackage, infos.flatMap { it.authorities }, infos.flatMap { it.perms })
         log("renaming $old -> ${opts.newPackage} (${names.size} identifiers, ${infos.size} APK file${if (infos.size == 1) "" else "s"})")
 
-        // Splits have no uses-sdk of their own, so every APK of the app is signed for the base app's minimum SDK (at least 24, so no SHA-1 v1 signature).
-        val signingMinSdk = maxOf(24, base.minSdk ?: 24)
+        // Splits have no uses-sdk of their own, so every APK of the app is signed for the base app's minimum SDK.
+        val signingMinSdk = maxOf(SIGNING_MIN_SDK, base.minSdk ?: SIGNING_MIN_SDK)
 
         outDir.mkdirs()
         val used = HashSet<String>()
@@ -130,7 +139,7 @@ object ApkCloner {
             .apply {
                 if (minSdk != null) setMinSdkVersion(minSdk)
                 // Android 7+ checks the v2/v3 signatures; the old JAR (v1) signature is not needed there.
-                if (minSdk != null && minSdk >= 24) setV1SigningEnabled(false)
+                if (minSdk != null && minSdk >= SIGNING_MIN_SDK) setV1SigningEnabled(false)
             }
             .build().sign()
     }
