@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 
-/** Small zip writer that aligns stored entries like zipalign (4 bytes; 4096 for .so). */
+/** Small zip writer that aligns stored entries like zipalign (4 bytes; 16 KB for .so, which also satisfies 4 KB devices). */
 class AlignedZip(private val out: OutputStream) {
     private var pos = 0L
     private class Rec(val name: ByteArray, val method: Int, val crc: Int, val csize: Int, val size: Int, val offset: Long)
@@ -23,7 +23,7 @@ class AlignedZip(private val out: OutputStream) {
         val offset = pos
         var extra = ByteArray(0)
         if (stored) {
-            val align = if (name.endsWith(".so")) 4096 else 4
+            val align = if (name.endsWith(".so")) 16384 else 4
             var pad = ((align - ((pos + 30 + nb.size) % align)) % align).toInt()
             if (pad in 1..3) pad += align
             if (pad > 0) extra = ByteBuffer.allocate(pad).order(ByteOrder.LITTLE_ENDIAN).putShort(0xD935.toShort()).putShort((pad - 4).toShort()).array()
