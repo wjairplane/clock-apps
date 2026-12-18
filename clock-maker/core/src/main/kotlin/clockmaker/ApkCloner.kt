@@ -234,6 +234,20 @@ object ApkCloner {
             stage = "signing the output"
             log("signing")
             sign(unsigned, output, key, certs, signingMinSdk)
+            stage = "checking native libraries"
+            val after = NativeLibCheck.inspect(output)
+            if (after.libs.isNotEmpty()) {
+                val before = NativeLibCheck.inspect(info.file)
+                log("native libs: original ${before.summary()}; clone ${after.summary()}")
+                val bad = after.problems()
+                if (bad.isNotEmpty()) {
+                    val orig = before.problems()
+                    throw CloneException(
+                        "${info.file.name}: native libraries would not install (${bad.size}): " + bad.take(4).joinToString("; ") +
+                            (if (orig.isNotEmpty()) " [the original app has ${orig.size} such problem(s) too]" else "")
+                    )
+                }
+            }
         } catch (e: CloneException) {
             throw e
         } catch (e: Throwable) {
