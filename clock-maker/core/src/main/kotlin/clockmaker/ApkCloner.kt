@@ -136,6 +136,7 @@ object ApkCloner {
     internal fun sign(input: File, output: File, key: PrivateKey, certs: List<X509Certificate>, minSdk: Int?) {
         val cfg = ApkSigner.SignerConfig.Builder("clone", key, certs).build()
         ApkSigner.Builder(listOf(cfg)).setInputApk(input).setOutputApk(output)
+            .setAlignmentPreserved(true).setLibraryPageAlignmentBytes(16384)
             .apply {
                 if (minSdk != null) setMinSdkVersion(minSdk)
                 // Android 7+ checks the v2/v3 signatures; the old JAR (v1) signature is not needed there.

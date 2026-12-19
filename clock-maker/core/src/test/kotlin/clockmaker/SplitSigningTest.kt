@@ -78,7 +78,7 @@ class SplitSigningTest {
     }
 
     /** A compiled AndroidManifest.xml with just <manifest> and its attributes (no <uses-sdk>, like a config split). */
-    private fun manifest(vararg attrs: Pair<String, String>): ByteArray {
+    internal fun manifest(vararg attrs: Pair<String, String>): ByteArray {
         val strings = mutableListOf("manifest")
         attrs.forEach { (n, v) -> strings.add(n); strings.add(v) }
         val pool = StringPool(strings, false, ByteArray(0), IntArray(0)).write()
